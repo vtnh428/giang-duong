@@ -39,7 +39,11 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 button.stop{background:var(--live);border-color:var(--live);color:var(--bg);font-weight:600}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-#notices{display:grid;gap:8px;padding-block:10px 0}
+#notices{display:grid;gap:8px;max-height:30vh;overflow-y:auto}
+#notices:empty{display:none}
+#tstat{font-size:12.5px;color:var(--soft)}
+#who{display:flex;gap:8px;align-items:center;flex-basis:100%;font-size:13px;color:var(--soft)}
+#who select{flex:1;min-width:0;padding:6px 10px}
 .notice{border:1px solid var(--live);border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card)}
 .notice span{flex:1;min-width:180px}
 main{display:grid;gap:10px;padding-block:12px}
@@ -87,10 +91,10 @@ button.learn{margin:8px 6px 0 0}
 <header><div class="wrap">
   <h1>Giảng đường Hàn Việt</h1>
   <div id="status"><span id="dot"></span><span id="stext">Chưa nghe</span><span id="clock"></span></div>
+  <label id="who">Giáo sư <select id="quickProf"></select></label>
 </div></header>
 
 <div class="wrap">
-  <div id="notices" aria-live="polite"></div>
   <main id="feed">
     <div id="empty">
       <ol>
@@ -111,6 +115,8 @@ button.learn{margin:8px 6px 0 0}
 <button id="down" hidden>↓ Câu mới nhất</button>
 
 <div id="dock"><div class="wrap">
+  <div id="notices" aria-live="polite"></div>
+  <div id="tstat"></div>
   <div id="live" aria-label="Chữ đang nghe"></div>
   <div class="row">
     <button id="go" class="primary">Bắt đầu nghe</button>
@@ -472,7 +478,8 @@ function remove(id){
   const n = document.querySelector('[data-item="'+id+'"]'); if (n) n.remove();
 }
 function apply(o, allowed, inBatch){
-  if (!o || !allowed.has(o.id)) return;
+  if (!o) return;
+  o.id = Number(o.id); if (!allowed.has(o.id)) return;
   const it = S.items.find(i => i.id === o.id);
   if (!it) return;
   if (it.locked && it.status === "done") return;
@@ -480,7 +487,7 @@ function apply(o, allowed, inBatch){
   if (typeof o.vi !== "string" || !o.vi.trim()) return;
   const ko = !it.locked && typeof o.ko === "string" && o.ko.trim() ? o.ko : it.ko;
   if (it.status === "done" && (it.vi !== o.vi || it.ko !== ko)){ it.revised = true; it.prevVi = it.vi; }
-  const merged = (Array.isArray(o.merged) ? o.merged : []).filter(m => m !== o.id && m > o.id && inBatch.has(m) && !S.items.some(i => i.id === m && i.locked));
+  const merged = (Array.isArray(o.merged) ? o.merged : []).map(Number).filter(m => m !== o.id && m > o.id && inBatch.has(m) && !S.items.some(i => i.id === m && i.locked));
   for (const m of merged){ const x = S.items.find(i => i.id === m); if (x){ it.heard += " " + x.heard; remove(m); } }
   it.ko = ko; it.vi = o.vi; it.status = "done";
   const fixes = (Array.isArray(o.fixes) ? o.fixes : []).filter(f => f && typeof f.ko === "string" && f.ko && ko.includes(f.ko));
@@ -607,8 +614,9 @@ function addPair(was, right){
 const parsePairs = t => t.split("\n").map(l => { const k = l.indexOf("="); return k < 0 ? null : {was:l.slice(0,k).trim(), right:l.slice(k+1).trim()}; }).filter(x => x && x.was && x.right);
 function showProfile(){
   const p = prof(), sel = $("profile"); sel.textContent = "";
-  for (const x of S.profiles){ const o = el("option",null,x.name); o.value = x.id; sel.append(o); }
-  sel.value = p.id; $("pname").value = p.name; $("subject").value = p.subject; $("hints").value = p.hints;
+  const quick = $("quickProf"); quick.textContent = "";
+  for (const x of S.profiles) for (const box of [sel, quick]){ const o = el("option",null,x.name); o.value = x.id; box.append(o); }
+  sel.value = quick.value = p.id; $("pname").value = p.name; $("subject").value = p.subject; $("hints").value = p.hints;
   $("pairs").value = p.pairs.map(x => x.was + " = " + x.right).join("\n");
 }
 function suggestPair(a, b){
@@ -645,8 +653,8 @@ $("eSave").onclick = () => {
   save(); S.items.forEach(render);
   if ($("eRe").checked){ Tr.paused = false; Tr.pump(true); }
 };
-$("profile").onchange = () => { S.set.profile = $("profile").value; showProfile(); save(); S.items.forEach(render); };
-$("pname").oninput = () => { prof().name = $("pname").value || "Chưa đặt tên"; $("profile").selectedOptions[0].textContent = prof().name; save(); };
+for (const id of ["profile","quickProf"]) $(id).onchange = () => { S.set.profile = $(id).value; showProfile(); save(); S.items.forEach(render); };
+$("pname").oninput = () => { prof().name = $("pname").value || "Chưa đặt tên"; $("profile").selectedOptions[0].textContent = prof().name; $("quickProf").selectedOptions[0].textContent = prof().name; save(); };
 $("subject").oninput = () => { prof().subject = $("subject").value; save(); };
 $("hints").oninput = () => { prof().hints = $("hints").value; save(); };
 $("pairs").oninput = () => { prof().pairs = parsePairs($("pairs").value); save(); };
@@ -747,8 +755,18 @@ new ResizeObserver(() => {
   $("down").style.bottom = (h + 12) + "px";
 }).observe($("dock"));
 
+function drawStat(){
+  const n = S.items.filter(i => i.status !== "done").length;
+  const wait = Math.ceil((Tr.coolUntil - Date.now())/1000);
+  $("tstat").textContent = !getKey() ? "Dịch: chưa có API key (vào Cài đặt)"
+    : Tr.paused ? "Dịch: đang tạm dừng, chạm Dịch tiếp ở thông báo (còn " + n + " câu)"
+    : wait > 0 ? "Dịch: thử lại sau " + wait + " giây"
+    : Tr.busy ? "Dịch: đang gửi tới Gemini…"
+    : n ? "Dịch: còn " + n + " câu đang chờ"
+    : "Dịch: sẵn sàng";
+}
 setInterval(() => {
-  Seg.tick(); Clean.tick(); Tr.pump();
+  Seg.tick(); Clean.tick(); Tr.pump(); drawStat();
   if (Rec.want){
     const s = Math.floor((Date.now() - Rec.startedAt)/1000);
     $("clock").textContent = Math.floor(s/60) + ":" + String(s%60).padStart(2,"0");
