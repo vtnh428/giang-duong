@@ -77,6 +77,9 @@ select,input[type=text],input[type=password],textarea{background:var(--card);bor
 textarea{min-height:80px;resize:vertical}
 label.check{display:flex;gap:10px;align-items:center}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
+button.mini{min-height:32px;padding:2px 10px;font-size:12px;border-radius:8px}
+.meta .mini{margin-left:auto}
+button.learn{margin:8px 6px 0 0}
 </style>
 </head>
 <body>
@@ -121,6 +124,17 @@ label.check{display:flex;gap:10px;align-items:center}
   <div id="glist"></div>
 </div></div>
 
+<div class="sheet" id="edit" hidden><div class="wrap">
+  <div class="head"><h2>Sửa câu</h2><button data-close>Hủy</button></div>
+  <label>Tiếng Hàn <textarea id="eKo" lang="ko"></textarea></label>
+  <label>Bản dịch <textarea id="eVi"></textarea></label>
+  <label class="check"><input type="checkbox" id="eRe"> Dịch lại từ câu tiếng Hàn đã sửa (tốn 1 lượt)</label>
+  <label class="check"><input type="checkbox" id="eLearn"> Nhớ cặp dưới đây cho giáo sư này</label>
+  <label>Nghe là <input type="text" id="eWas" lang="ko"></label>
+  <label>Đúng là <input type="text" id="eRight" lang="ko"></label>
+  <button id="eSave" class="primary">Lưu</button>
+</div></div>
+
 <div class="sheet" id="settings" hidden><div class="wrap">
   <div class="head"><h2>Cài đặt</h2><button data-close class="primary">Xong</button></div>
   <label>API key Gemini <small>Chỉ lưu trong trình duyệt này và chỉ gửi tới Google.</small>
@@ -140,9 +154,16 @@ label.check{display:flex;gap:10px;align-items:center}
       <option value="mid">Cân bằng: cách nhau ít nhất 10 giây</option>
       <option value="save">Tiết kiệm lượt: cách nhau ít nhất 20 giây</option>
     </select></label>
+  <label>Giáo sư <select id="profile"></select></label>
+  <div class="btns"><button id="pNew">Thêm giáo sư</button><button id="pDel">Xóa hồ sơ này</button></div>
+  <label>Tên hồ sơ <input type="text" id="pname"></label>
   <label>Môn học <input type="text" id="subject"></label>
-  <label>Thuật ngữ, tên riêng hay gặp <small>Ghi càng đúng môn thì việc sửa từ nghe sai càng chính xác.</small>
-    <textarea id="hints" placeholder="VD: 운영체제, 스레드, 교착 상태, 김 교수님"></textarea></label>
+  <label>Thuật ngữ, tên riêng hay gặp <small>Chép từ slide hoặc giáo trình của thầy cô.</small>
+    <textarea id="hints" placeholder="VD: 운영체제, 스레드, 교착 상태"></textarea></label>
+  <label>Từ hay nghe nhầm <small>Mỗi dòng một cặp: nghe là = đúng là</small>
+    <textarea id="pairs" placeholder="스레기 = 스레드"></textarea></label>
+  <div class="btns"><button id="pExport">Xuất hồ sơ</button><button id="pImport">Nhập hồ sơ</button><input type="file" id="pFile" accept=".json,application/json" hidden></div>
+  <small id="pNote" role="status"></small>
   <label>Cỡ chữ
     <select id="size"><option value="17px">Nhỏ</option><option value="19px">Vừa</option><option value="23px">Lớn</option></select></label>
   <label class="check"><input type="checkbox" id="showKo"> Hiện tiếng Hàn dưới bản dịch</label>
@@ -165,7 +186,7 @@ const isAndroid = /Android/i.test(navigator.userAgent);
 
 /* ---------- trạng thái ---------- */
 const S = {
-  items: [], gloss: [], nextId: 1, dropped: 0,
+  items: [], gloss: [], profiles: [], nextId: 1, dropped: 0,
   set: { model:"gemini-3.5-flash-lite", continuous:false, speed:"mid", subject:"Công nghệ thông tin, khoa học máy tính", hints:"", size:"19px", showKo:true }
 };
 function load(){
@@ -174,7 +195,7 @@ function load(){
     if (!d) return;
     Object.assign(S.set, d.set || {});
     S.items = (d.items || []).map(i => (i.status === "doing" ? {...i, status:"wait"} : i));
-    S.gloss = d.gloss || []; S.nextId = d.nextId || 1; S.dropped = d.dropped || 0;
+    S.gloss = d.gloss || []; S.profiles = d.profiles || []; S.nextId = d.nextId || 1; S.dropped = d.dropped || 0;
   } catch (e) {}
 }
 let saveTimer = 0;
@@ -183,7 +204,7 @@ function save(){
   saveTimer = setTimeout(saveNow, 600);
 }
 function saveNow(){
-  try { localStorage.setItem(KEY, JSON.stringify({set:S.set, items:S.items, gloss:S.gloss, nextId:S.nextId, dropped:S.dropped})); } catch (e) {}
+  try { localStorage.setItem(KEY, JSON.stringify({set:S.set, items:S.items, gloss:S.gloss, profiles:S.profiles, nextId:S.nextId, dropped:S.dropped})); } catch (e) {}
 }
 
 /* ---------- thông báo ---------- */
@@ -390,8 +411,9 @@ const Tr = {
       new: batch.map(i => ({id:i.id, ko:i.heard}))
     };
     return { before, text:
-`You are the live interpreter for a Korean university lecture. Subject: ${S.set.subject}.
-Words the student expects to hear: ${S.set.hints || "(none)"}
+`You are the live interpreter for a Korean university lecture. Subject: ${prof().subject}. Lecturer profile: ${prof().name}.
+Words this lecturer often uses: ${prof().hints || "(none)"}
+Recognition mistakes the student confirmed for this lecturer (heard => meant). Apply one only when it makes sense in context: ${prof().pairs.slice(-60).map(p => p.was + " => " + p.right).join("; ") || "(none)"}
 Terms already explained: ${S.gloss.map(g => g.term).join(", ") || "(none)"}
 
 The Korean comes from automatic speech recognition, so words may be misheard, missing or split wrongly. "context" holds earlier sentences with their translations. "new" holds the sentences to translate now.
@@ -453,11 +475,12 @@ function apply(o, allowed, inBatch){
   if (!o || !allowed.has(o.id)) return;
   const it = S.items.find(i => i.id === o.id);
   if (!it) return;
-  if (o.drop){ if (inBatch.has(o.id)){ remove(o.id); S.dropped++; } return; }
+  if (it.locked && it.status === "done") return;
+  if (o.drop){ if (!it.locked && inBatch.has(o.id)){ remove(o.id); S.dropped++; } return; }
   if (typeof o.vi !== "string" || !o.vi.trim()) return;
-  const ko = typeof o.ko === "string" && o.ko.trim() ? o.ko : it.ko;
+  const ko = !it.locked && typeof o.ko === "string" && o.ko.trim() ? o.ko : it.ko;
   if (it.status === "done" && (it.vi !== o.vi || it.ko !== ko)){ it.revised = true; it.prevVi = it.vi; }
-  const merged = (Array.isArray(o.merged) ? o.merged : []).filter(m => m !== o.id && m > o.id && inBatch.has(m));
+  const merged = (Array.isArray(o.merged) ? o.merged : []).filter(m => m !== o.id && m > o.id && inBatch.has(m) && !S.items.some(i => i.id === m && i.locked));
   for (const m of merged){ const x = S.items.find(i => i.id === m); if (x){ it.heard += " " + x.heard; remove(m); } }
   it.ko = ko; it.vi = o.vi; it.status = "done";
   const fixes = (Array.isArray(o.fixes) ? o.fixes : []).filter(f => f && typeof f.ko === "string" && f.ko && ko.includes(f.ko));
@@ -499,10 +522,18 @@ function render(it){
   const meta = el("div","meta"); meta.append(el("span",null,hhmm(it.at)));
   if (it.revised) meta.append(el("span","tag fixed","đã sửa theo câu sau"));
   else if (it.fixes.length) meta.append(el("span","tag fixed","đã sửa"));
+  if (it.locked) meta.append(el("span","tag","bạn đã sửa"));
+  if (it.status !== "doing"){ const b = el("button","mini","Sửa"); b.onclick = () => openEdit(it.id); meta.append(b); }
   card.append(meta);
   if (it.vi) card.append(el("div","vi",it.vi));
   else card.append(el("div","vi pending", it.status === "doing" ? "Đang dịch…" : it.status === "err" ? "Chưa dịch được" : "Chờ dịch"));
   card.append(koNode(it));
+  for (const f of it.fixes){
+    if (!f.was || prof().pairs.some(p => p.was === f.was && p.right === f.ko)) continue;
+    const b = el("button","mini learn","Đúng, nhớ: " + f.was + " → " + f.ko);
+    b.onclick = () => { addPair(f.was, f.ko); S.items.forEach(render); };
+    card.append(b);
+  }
   if (it.terms.length){
     const t = el("div","terms");
     for (const g of it.terms){ const r = el("div"); r.append(el("b",null,g.term), " " + g.note); t.append(r); }
@@ -551,7 +582,7 @@ function openSheet(id){
     if (!S.gloss.length) l.append(el("p",null,"Thuật ngữ sẽ được thêm vào đây khi bài giảng nhắc tới."));
     else { const t = el("div","card"), inner = el("div","terms"); inner.style.cssText = "border:0;padding:0;margin:0";
       for (const g of S.gloss){ const r = el("div"); r.append(el("b",null,g.term), " " + g.note); inner.append(r); } t.append(inner); l.append(t); }
-  } else $("stats").textContent = `Đã có ${S.items.length} câu. Đã bỏ ${S.dropped} câu vụn. Lượt gọi Gemini từ khi mở trang: ${Tr.calls}.`;
+  } else showProfile(), $("stats").textContent = `Đã có ${S.items.length} câu. Đã bỏ ${S.dropped} câu vụn. Lượt gọi Gemini từ khi mở trang: ${Tr.calls}.`;
   $(id).hidden = false;
 }
 function applyLook(){
@@ -559,9 +590,101 @@ function applyLook(){
   document.body.classList.toggle("noko", !S.set.showKo);
 }
 
+/* ---------- hồ sơ giáo sư ---------- */
+function newProfile(name, subject, hints){
+  return {id:Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, subject, hints, pairs:[]};
+}
+function prof(){
+  if (!S.profiles.length) S.profiles.push(newProfile("Giáo sư 1", S.set.subject || "Công nghệ thông tin, khoa học máy tính", S.set.hints || ""));
+  let p = S.profiles.find(x => x.id === S.set.profile);
+  if (!p){ p = S.profiles[0]; S.set.profile = p.id; }
+  return p;
+}
+function addPair(was, right){
+  was = was.trim(); right = right.trim(); if (!was || !right || was === right) return;
+  const p = prof(); p.pairs = p.pairs.filter(x => x.was !== was); p.pairs.push({was, right}); save();
+}
+const parsePairs = t => t.split("\n").map(l => { const k = l.indexOf("="); return k < 0 ? null : {was:l.slice(0,k).trim(), right:l.slice(k+1).trim()}; }).filter(x => x && x.was && x.right);
+function showProfile(){
+  const p = prof(), sel = $("profile"); sel.textContent = "";
+  for (const x of S.profiles){ const o = el("option",null,x.name); o.value = x.id; sel.append(o); }
+  sel.value = p.id; $("pname").value = p.name; $("subject").value = p.subject; $("hints").value = p.hints;
+  $("pairs").value = p.pairs.map(x => x.was + " = " + x.right).join("\n");
+}
+function suggestPair(a, b){
+  const x = a.split(/\s+/), y = b.split(/\s+/);
+  while (x.length && y.length && x[0] === y[0]){ x.shift(); y.shift(); }
+  while (x.length && y.length && x[x.length-1] === y[y.length-1]){ x.pop(); y.pop(); }
+  if (!x.length || !y.length || x.length > 3 || y.length > 3) return ["",""];
+  let was = x.join(" "), right = y.join(" ");
+  const last = was.slice(-1);
+  if (/[은는이가을를에의로와과도.,?!]/.test(last) && right.endsWith(last) && was.length > 1 && right.length > 1){ was = was.slice(0,-1); right = right.slice(0,-1); }
+  return [was, right];
+}
+let editing = null;
+function openEdit(id){
+  const it = S.items.find(i => i.id === id); if (!it) return;
+  editing = id; $("eKo").value = it.ko; $("eVi").value = it.vi;
+  $("eRe").checked = false; $("eLearn").checked = false; $("eWas").value = ""; $("eRight").value = "";
+  $("edit").hidden = false;
+}
+$("eKo").oninput = () => {
+  const it = S.items.find(i => i.id === editing); if (!it) return;
+  const changed = $("eKo").value.trim() !== it.ko;
+  const [was, right] = suggestPair(it.ko, $("eKo").value.trim());
+  $("eWas").value = was; $("eRight").value = right; $("eLearn").checked = !!was; $("eRe").checked = changed;
+};
+$("eSave").onclick = () => {
+  const it = S.items.find(i => i.id === editing); $("edit").hidden = true;
+  if (!it || it.status === "doing") return;
+  const ko = $("eKo").value.trim() || it.ko, vi = $("eVi").value.trim();
+  if ($("eLearn").checked) addPair($("eWas").value, $("eRight").value);
+  const changed = ko !== it.ko || vi !== it.vi;
+  if (changed){ it.locked = true; it.fixes = []; it.revised = false; it.ko = ko; it.heard = ko; it.vi = vi; if (vi) it.status = "done"; }
+  if ($("eRe").checked){ it.locked = true; it.status = "wait"; it.vi = ""; }
+  save(); S.items.forEach(render);
+  if ($("eRe").checked){ Tr.paused = false; Tr.pump(true); }
+};
+$("profile").onchange = () => { S.set.profile = $("profile").value; showProfile(); save(); S.items.forEach(render); };
+$("pname").oninput = () => { prof().name = $("pname").value || "Chưa đặt tên"; $("profile").selectedOptions[0].textContent = prof().name; save(); };
+$("subject").oninput = () => { prof().subject = $("subject").value; save(); };
+$("hints").oninput = () => { prof().hints = $("hints").value; save(); };
+$("pairs").oninput = () => { prof().pairs = parsePairs($("pairs").value); save(); };
+$("pNew").onclick = () => { const p = newProfile("Giáo sư " + (S.profiles.length+1), prof().subject, ""); S.profiles.push(p); S.set.profile = p.id; showProfile(); save(); $("pname").select(); };
+let delArmed = 0;
+$("pDel").onclick = () => {
+  const b = $("pDel");
+  if (Date.now() - delArmed > 4000){ delArmed = Date.now(); b.textContent = "Chạm lần nữa để xóa"; setTimeout(() => b.textContent = "Xóa hồ sơ này", 4000); return; }
+  delArmed = 0; b.textContent = "Xóa hồ sơ này";
+  S.profiles = S.profiles.filter(p => p.id !== S.set.profile); S.set.subject = ""; S.set.hints = ""; showProfile(); save();
+};
+$("pExport").onclick = () => {
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({profiles:S.profiles}, null, 1)], {type:"application/json"}));
+  a.download = "ho-so-giao-su.json"; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+$("pImport").onclick = () => $("pFile").click();
+$("pFile").onchange = async () => {
+  const f = $("pFile").files[0]; if (!f) return;
+  try {
+    const list = JSON.parse(await f.text()).profiles;
+    if (!Array.isArray(list)) throw 0;
+    let n = 0;
+    for (const x of list){
+      if (!x || typeof x.name !== "string") continue;
+      const p = {id:String(x.id || newProfile().id), name:x.name, subject:String(x.subject || ""), hints:String(x.hints || ""),
+        pairs:(Array.isArray(x.pairs) ? x.pairs : []).filter(q => q && q.was && q.right).map(q => ({was:String(q.was), right:String(q.right)}))};
+      const k = S.profiles.findIndex(y => y.id === p.id);
+      if (k >= 0) S.profiles[k] = p; else S.profiles.push(p);
+      n++;
+    }
+    showProfile(); save(); $("pNote").textContent = "Đã nhập " + n + " hồ sơ.";
+  } catch (e) { $("pNote").textContent = "File này không phải hồ sơ đã xuất từ trang."; }
+  $("pFile").value = "";
+};
+
 /* ---------- khởi động ---------- */
 load();
-for (const id of ["model","speed","subject","hints","size"]){
+for (const id of ["model","speed","size"]){
   $(id).value = S.set[id];
   $(id).addEventListener("input", () => { S.set[id] = $(id).value; save(); applyLook(); });
 }
@@ -632,6 +755,7 @@ setInterval(() => {
   }
 }, 500);
 
+prof(); showProfile();
 Tr.init();
 </script>
 
